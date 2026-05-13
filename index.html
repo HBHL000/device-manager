@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>仪器设备管理系统</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <style>
+        :root { --primary: #1a73e8; --danger: #cc0000; --warning: #f9ab00; --bg: #f8f9fa; }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Microsoft YaHei', sans-serif; background: #f0f2f5; }
+        .nav { background: var(--primary); padding: 10px 20px; color: white; display: flex; gap: 20px; flex-wrap: wrap; align-items: center; }
+        .nav a { color: white; text-decoration: none; font-weight: bold; cursor: pointer; }
+        .nav a.active { text-decoration: underline; }
+        .container { max-width: 1300px; margin: 20px auto; background: white; padding: 20px; border-radius: 8px; }
+        .hidden { display: none !important; }
+        button { padding: 8px 16px; background: var(--primary); color: white; border: none; border-radius: 4px; cursor: pointer; margin: 2px; }
+        button.danger { background: var(--danger); }
+        button.secondary { background: #6c757d; }
+        input, select, textarea { padding: 6px; margin: 3px; border: 1px solid #ddd; border-radius: 4px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 14px; }
+        th, td { border: 1px solid #ddd; padding: 6px; text-align: left; }
+        th { background: #e8f0fe; }
+        .flex { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .card { background: white; padding: 15px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,0.1); margin-bottom: 15px; }
+        .stat { font-size: 2em; font-weight: bold; color: var(--primary); }
+        .badge { padding: 2px 8px; border-radius: 10px; font-size: 12px; color: white; }
+        .badge-red { background: var(--danger); }
+        .badge-orange { background: var(--warning); }
+        .badge-green { background: #34a853; }
+        .danger-text { color: var(--danger); font-weight: bold; }
+        .success-text { color: #007000; font-weight: bold; }
+        .export-btn { background: #34a853; }
+        .login-box { max-width: 400px; margin: 100px auto; padding: 30px; background: white; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        .login-box select, .login-box input { width: 100%; margin-bottom: 15px; padding: 10px; }
+        .logout-btn { background: transparent; border: 1px solid white; color: white; cursor: pointer; padding: 4px 12px; border-radius: 4px; }
+        #qrcode-result img { width: 200px; height: 200px; }
+    </style>
+</head>
+<body>
+    <!-- 登录界面 -->
+    <div id="loginPage" class="login-box">
+        <h2>🔐 仪器管理系统登录</h2>
+        <select id="loginPersonSelect">
+            <option value="">-- 请选择姓名 --</option>
+        </select>
+        <input type="password" id="loginPassword" placeholder="密码（若未设密码则留空）">
+        <button onclick="login()" style="width:100%;">登录</button>
+        <p id="loginMsg" style="color:red; margin-top:10px;"></p>
+    </div>
+
+    <!-- 主系统界面（登录后显示） -->
+    <div id="mainApp" class="hidden">
+        <div class="nav">
+            <a onclick="switchTab('borrow')" class="active" id="nav-borrow">📦 出入库</a>
+            <a onclick="switchTab('instruments')" id="nav-instruments" class="admin-only">🔧 仪器台账</a>
+            <a onclick="switchTab('records')" id="nav-records" class="admin-only">📋 使用记录</a>
+            <a onclick="switchTab('dashboard')" id="nav-dashboard" class="admin-only">📊 仪表盘</a>
+            <a onclick="switchTab('repairs')" id="nav-repairs" class="admin-only">🔨 维修管理</a>
+            <a onclick="switchTab('persons')" id="nav-persons" class="admin-only">👥 人员管理</a>
+            <span style="flex:1;"></span>
+            <span id="currentUser" style="margin-right:10px;"></span>
+            <button class="logout-btn" onclick="logout()">退出</button>
+        </div>
+
+        <!-- 出入库模块 -->
+        <div id="tab-borrow" class="container">
+            <div class="flex">
+                <label><input type="radio" name="type" value="borrow" checked> 借出</label>
+                <label><input type="radio" name="type" value="return"> 归还</label>
+            </div>
+            <div class="flex">
+                <label>操作人 <span style="color:red;">*</span>：<input type="text" id="operator" list="personList" required></label>
+                <datalist id="personList"></datalist>
+                <label>任务编号 <span style="color:red;">*</span>：<input type="text" id="taskNumber" required></label>
+            </div>
+            <div>
+                <button id="startScan">📷 连续扫码</button>
+                <input type="text" id="manualCode" placeholder="手动输入编号后回车" style="width:200px;">
+                <span id="scanStatus"></span>
+            </div>
+            <h3>📋 本次设备清单</h3>
+            <table>
+                <thead><tr><th>内部编号</th><th>名称</th><th>型号</th><th>附件</th><th>校验结果</th><th>有效期</th><th>操作</th></tr></thead>
+                <tbody id="deviceList"></tbody>
+            </table>
+            <button id="addRow">➕ 手动空行</button>
+            <br><br>
+            <button id="submitBtn" style="font-size:16px;">✅ 提交</button>
+            <div id="resultMsg" style="margin-top:10px;font-weight:bold;"></div>
+        </div>
+
+        <!-- 仪器台账模块 -->
+        <div id="tab-instruments" class="container hidden">
+            <div class="flex">
+                <input type="text" id="searchInstr" placeholder="搜索编号或名称">
+                <button id="searchInstrBtn">🔍</button>
+                <button id="showAddFormBtn">➕ 新增</button>
+                <button id="downloadTemplateBtn">📥 下载导入模板</button>
+                <button id="importBtn">📤 批量导入</button>
+                <button id="exportInstrBtn" class="export-btn">📥 导出当前台账</button>
+                <button onclick="showQRCodeForm()" class="secondary">🔳 生成二维码</button>
+            </div>
+            <div id="instrForm" class="hidden card"></div>
+            <table id="instrTable">
+                <thead><tr><th>内部编号</th><th>名称</th><th>型号</th><th>生产厂家</th><th>有效期</th><th>证书编号</th><th>设备状态</th><th>使用状态</th><th>证书</th><th>操作</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+
+        <!-- 使用记录模块 -->
+        <div id="tab-records" class="container hidden">
+            <div class="flex">
+                <label>任务编号：<input type="text" id="searchTask"></label>
+                <button id="searchTaskBtn">🔍 查询</button>
+                <button id="exportRecordsBtn" class="export-btn">📥 导出使用记录</button>
+            </div>
+            <div id="recordsResult"></div>
+        </div>
+
+        <!-- 仪表盘模块 -->
+        <div id="tab-dashboard" class="container hidden">
+            <div class="card flex" style="justify-content:space-around;">
+                <div><div class="stat" id="statInStore">0</div>在库设备</div>
+                <div><div class="stat" id="statBorrowed">0</div>借出中</div>
+                <div><div class="stat" id="statOverdue">0</div>已过期</div>
+                <div><div class="stat" id="statOver10">0</div>超10天未还</div>
+            </div>
+            <div class="card">
+                <div class="flex" style="justify-content: space-between;">
+                    <h3>型号库存统计</h3>
+                    <button onclick="exportDashboardTable('modelStats', '型号库存统计')" class="export-btn">📥 导出</button>
+                </div>
+                <table id="modelStats"><thead><tr><th>型号</th><th>在库数量</th></tr></thead><tbody></tbody></table>
+            </div>
+            <div class="card">
+                <div class="flex" style="justify-content: space-between;">
+                    <h3>已借出设备</h3>
+                    <button onclick="exportDashboardTable('borrowedList', '已借出设备')" class="export-btn">📥 导出</button>
+                </div>
+                <table id="borrowedList"><thead><tr><th>内部编号</th><th>名称</th><th>型号</th><th>借用人</th><th>借出日期</th><th>有效期</th></tr></thead><tbody></tbody></table>
+            </div>
+            <div class="card">
+                <div class="flex" style="justify-content: space-between;">
+                    <h3>证书已过期设备</h3>
+                    <button onclick="exportDashboardTable('overdueList', '证书已过期设备')" class="export-btn">📥 导出</button>
+                </div>
+                <table id="overdueList"><thead><tr><th>内部编号</th><th>名称</th><th>型号</th><th>有效期</th><th>使用状态</th></tr></thead><tbody></tbody></table>
+            </div>
+            <div class="card">
+                <div class="flex" style="justify-content: space-between;">
+                    <h3>即将到期提醒 (≤20天)</h3>
+                    <button onclick="exportDashboardTable('expirySoon', '即将到期提醒')" class="export-btn">📥 导出</button>
+                </div>
+                <table id="expirySoon"><thead><tr><th>内部编号</th><th>名称</th><th>有效期</th><th>剩余天数</th></tr></thead><tbody></tbody></table>
+            </div>
+            <div class="card">
+                <div class="flex" style="justify-content: space-between;">
+                    <h3>📌 借出超10天未归还</h3>
+                    <button onclick="exportDashboardTable('over10List', '超10天未归还')" class="export-btn">📥 导出</button>
+                </div>
+                <table id="over10List"><thead><tr><th>内部编号</th><th>名称</th><th>型号</th><th>借用人</th><th>借出日期</th><th>已借出天数</th></tr></thead><tbody></tbody></table>
+            </div>
+        </div>
+
+        <!-- 维修管理模块 -->
+        <div id="tab-repairs" class="container hidden">
+            <h3>损坏 / 故障设备清单</h3>
+            <table id="faultyTable"><thead><tr><th><input type="checkbox" id="selectAllFaulty"></th><th>内部编号</th><th>名称</th><th>型号</th><th>设备状态</th><th>操作</th></tr></thead><tbody></tbody></table>
+            <button id="batchRepairBtn" class="warning" style="background: var(--warning);">🔧 批量维修</button>
+            <button onclick="exportRepairList()" class="export-btn">📥 导出问题设备</button>
+            <div id="repairForm" class="hidden card"></div>
+            <hr style="margin:20px 0;">
+            <h3>维修记录</h3>
+            <table id="repairHistoryTable"><thead><tr><th>设备编号</th><th>故障描述</th><th>维修方式</th><th>送修日期</th><th>状态</th><th>操作</th></tr></thead><tbody></tbody></table>
+            <button onclick="exportRepairHistory()" class="export-btn">📥 导出维修记录</button>
+        </div>
+
+        <!-- 人员管理模块 -->
+        <div id="tab-persons" class="container hidden">
+            <button id="showPersonFormBtn">➕ 新增人员</button>
+            <table id="personTable"><thead><tr><th>姓名</th><th>类型</th><th>角色</th><th>公司</th><th>电话</th><th>状态</th><th>操作</th></tr></thead><tbody></tbody></table>
+            <div id="personForm" class="hidden card"></div>
+        </div>
+    </div>
+
+    <div id="reader" style="width:300px;"></div>
+
+    <script>
+        // ========== 配置 ==========
+        const SUPABASE_URL = 'https://syywufaprpbqafsbbeco.supabase.co';
+        const SUPABASE_ANON_KEY = 'sb_publishable_AJBYGm-xyVM4zQB51wPjjA_J0s-utxN';
+        var supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        let scanActive = false, html5QrCode;
+        let currentUser = null;
+
+        // ========== 登录检查（使用本地存储） ==========
+        window.addEventListener('DOMContentLoaded', () => {
+            const savedUser = localStorage.getItem('currentUser');
+            if (savedUser) {
+                currentUser = JSON.parse(savedUser);
+                showMainApp();
+            } else {
+                document.getElementById('loginPage').classList.remove('hidden');
+                loadLoginPersonList();
+            }
+        });
+
+        async function loadLoginPersonList() {
+            const { data } = await supabase.from('persons').select('name').eq('status', '在职');
+            const select = document.getElementById('loginPersonSelect');
+            if (data) {
+                select.innerHTML = '<option value="">-- 请选择姓名 --</option>' +
+                    data.map(p => `<option value="${p.name}">${p.name}</option>`).join('');
+            }
+        }
+
+        async function login() {
+            const name = document.getElementById('loginPersonSelect').value;
+            const password = document.getElementById('loginPassword').value;
+            if (!name) return alert('请选择姓名');
+            const { data: person } = await supabase.from('persons').select('*').eq('name', name).eq('status', '在职').maybeSingle();
+            if (!person) return document.getElementById('loginMsg').textContent = '用户不存在或已离职';
+            if (person.password && person.password !== password) {
+                return document.getElementById('loginMsg').textContent = '密码错误';
+            }
+            currentUser = { id: person.id, name: person.name, role: person.role || '普通用户' };
+            localStorage.setItem('currentUser', JSON.stringify(currentUser));
+            showMainApp();
+        }
+
+        function logout() {
+            localStorage.removeItem('currentUser');
+            currentUser = null;
+            document.getElementById('loginPage').classList.remove('hidden');
+            document.getElementById('mainApp').classList.add('hidden');
+            document.getElementById('loginPersonSelect').value = '';
+            document.getElementById('loginPassword').value = '';
+        }
+
+        function showMainApp() {
+            document.getElementById('loginPage').classList.add('hidden');
+            document.getElementById('mainApp').classList.remove('hidden');
+            document.getElementById('currentUser').textContent = `👤 ${currentUser.name} (${currentUser.role})`;
+            const adminItems = document.querySelectorAll('.admin-only');
+            if (currentUser.role === '设备管理员') {
+                adminItems.forEach(el => el.style.display = '');
+            } else {
+                adminItems.forEach(el => el.style.display = 'none');
+            }
+            initApp();
+        }
+
+        // ========== 应用初始化 ==========
+        function initApp() {
+            loadPersonList();
+            document.getElementById('startScan').addEventListener('click', () => {
+                if (!scanActive) {
+                    html5QrCode = new Html5Qrcode("reader");
+                    html5QrCode.start({ facingMode: "environment" }, { fps: 10, qrbox: 250 },
+                        async (decodedText) => { await addDeviceRow(decodedText); },
+                        () => {})
+                    .then(() => {
+                        scanActive = true;
+                        document.getElementById('scanStatus').textContent = '扫描中...';
+                    });
+                } else {
+                    html5QrCode.stop().then(() => {
+                        scanActive = false;
+                        document.getElementById('scanStatus').textContent = '';
+                    });
+                }
+            });
+            document.getElementById('manualCode').addEventListener('keypress', async (e) => {
+                if (e.key === 'Enter') { await addDeviceRow(e.target.value.trim()); e.target.value = ''; }
+            });
+            document.getElementById('addRow').addEventListener('click', () => {
+                const row = document.createElement('tr');
+                row.innerHTML = `<td><input type="text" placeholder="编号" style="width:80px;"></td><td colspan="5"></td><td><button onclick="this.closest('tr').remove()">删除</button></td>`;
+                document.getElementById('deviceList').appendChild(row);
+            });
+            document.getElementById('submitBtn').addEventListener('click', submitBorrowReturn);
+            document.getElementById('searchInstrBtn').addEventListener('click', loadInstruments);
+            document.getElementById('showAddFormBtn').addEventListener('click', showAddForm);
+            document.getElementById('downloadTemplateBtn').addEventListener('click', downloadTemplate);
+            document.getElementById('importBtn').addEventListener('click', importExcel);
+            document.getElementById('exportInstrBtn').addEventListener('click', exportInstruments);
+            document.getElementById('searchTaskBtn').addEventListener('click', loadRecords);
+            document.getElementById('exportRecordsBtn').addEventListener('click', exportRecords);
+            document.getElementById('showPersonFormBtn').addEventListener('click', () => showPersonForm());
+            document.getElementById('batchRepairBtn').addEventListener('click', batchRepair);
+            document.getElementById('selectAllFaulty').addEventListener('change', e => {
+                document.querySelectorAll('#faultyTable tbody input[type=checkbox]').forEach(cb => cb.checked = e.target.checked);
+            });
+            switchTab('borrow');
+        }
+
+        // ========== 通用函数 ==========
+        window.switchTab = function(tab) {
+            document.querySelectorAll('.container').forEach(c => c.classList.add('hidden'));
+            document.getElementById('tab-' + tab).classList.remove('hidden');
+            document.querySelectorAll('.nav a').forEach(a => a.classList.remove('active'));
+            document.getElementById('nav-' + tab).classList.add('active');
+            if (tab === 'instruments') loadInstruments();
+            if (tab === 'records') loadRecords();
+            if (tab === 'dashboard') loadDashboard();
+            if (tab === 'repairs') loadFaultyDevices();
+            if (tab === 'persons') loadPersons();
+        };
+
+        async function loadPersonList() {
+            const { data } = await supabase.from('persons').select('name');
+            if (data) {
+                const list = document.getElementById('personList');
+                list.innerHTML = data.map(p => `<option value="${p.name}">`).join('');
+            }
+        }
+
+        async function addDeviceRow(code) {
+            if (!code) return;
+            const type = document.querySelector('input[name="type"]:checked').value;
+            const { data: inst } = await supabase.from('instruments').select('*').eq('equipment_code', code).maybeSingle();
+            const row = document.createElement('tr');
+            row.dataset.code = code;
+            row.innerHTML = `<td>${code}</td>`;
+            if (!inst) {
+                row.innerHTML += `<td colspan="5" class="danger-text">设备不存在</td><td><button onclick="this.closest('tr').remove()">删除</button></td>`;
+            } else {
+                const now = new Date();
+                const exp = new Date(inst.validity_date);
+                const daysLeft = Math.floor((exp - now) / 86400000);
+                let can = true, msg = '';
+                if (type === 'borrow') {
+                    if (inst.use_status !== '在库') { can = false; msg += '不在库；'; }
+                    if (inst.equipment_status !== '完好') { can = false; msg += '设备状态异常；'; }
+                    if (inst.validity_date && daysLeft < 5) { can = false; msg += '证书将过期(<5天)；'; }
+                    else if (inst.validity_date && daysLeft <= 20 && daysLeft >= 0) { can = true; msg += '⚠️ 证书即将到期；'; }
+                } else {
+                    if (inst.use_status !== '借出') { can = false; msg += '未处于借出状态；'; }
+                }
+                const attachVal = type === 'return' ? inst.latest_attachments || '' : inst.latest_attachments || '';
+                row.innerHTML += `
+                    <td>${inst.equipment_name || ''}</td>
+                    <td>${inst.model || ''}</td>
+                    <td><input type="text" value="${type==='borrow' ? attachVal : ''}" placeholder="附件" ${type==='return' ? 'disabled' : ''}></td>
+                    <td class="${can ? 'success-text' : 'danger-text'}">${can ? '✅' : '❌'} ${msg}</td>
+                    <td>${inst.validity_date || ''}</td>
+                    <td><button onclick="this.closest('tr').remove()">删除</button></td>
+                `;
+            }
+            document.getElementById('deviceList').appendChild(row);
+        }
+
+        async function submitBorrowReturn() {
+            const type = document.querySelector('input[name="type"]:checked').value;
+            const operator = document.getElementById('operator').value.trim();
+            const taskNumber = document.getElementById('taskNumber').value.trim();
+            if (!operator) return alert('请填写操作人');
+            if (!taskNumber) return alert('请填写任务编号');
+            const rows = [...document.querySelectorAll('#deviceList tr')];
+            const devices = [];
+            rows.forEach(r => {
+                const code = r.dataset.code || r.querySelector('input')?.value.trim();
+                if (code) {
+                    const attachInput = r.querySelectorAll('td input')[0];
+                    devices.push({ code, attachments: attachInput ? attachInput.value : '' });
+                }
+            });
+            if (!devices.length) return alert('请添加设备');
+            const codes = devices.map(d => d.code);
+            const { data: instrs } = await supabase.from('instruments').select('*').in('equipment_code', codes);
+            const invalid = [];
+            for (let d of devices) {
+                const ins = instrs.find(i => i.equipment_code === d.code);
+                if (!ins) { invalid.push(`${d.code} 不存在`); continue; }
+                if (type === 'borrow') {
+                    if (ins.use_status !== '在库' || ins.equipment_status !== '完好') invalid.push(`${d.code} 状态不符`);
+                    if (ins.validity_date && (new Date(ins.validity_date) - new Date()) / 86400000 < 5) invalid.push(`${d.code} 证书将过期`);
+                } else {
+                    if (ins.use_status !== '借出') invalid.push(`${d.code} 未借出`);
+                }
+            }
+            if (invalid.length) return alert('以下设备有问题：\n' + invalid.join('\n'));
+            try {
+                if (type === 'borrow') {
+                    const inserts = devices.map(d => ({
+                        task_number: taskNumber, equipment_code: d.code,
+                        device_name: instrs.find(i => i.equipment_code === d.code)?.equipment_name,
+                        device_model: instrs.find(i => i.equipment_code === d.code)?.model,
+                        attachments: d.attachments, borrower: operator, condition_out: '完好'
+                    }));
+                    await supabase.from('borrow_records').insert(inserts);
+                    for (let d of devices) {
+                        await supabase.from('instruments').update({
+                            current_borrower: operator, use_status: '借出', latest_attachments: d.attachments
+                        }).eq('equipment_code', d.code);
+                    }
+                } else {
+                    const inserts = devices.map(d => ({
+                        equipment_code: d.code,
+                        device_name: instrs.find(i => i.equipment_code === d.code)?.equipment_name,
+                        device_model: instrs.find(i => i.equipment_code === d.code)?.model,
+                        attachments: d.attachments, returner: operator, condition_in: '完好'
+                    }));
+                    await supabase.from('return_records').insert(inserts);
+                    for (let d of devices) {
+                        await supabase.from('instruments').update({ current_borrower: null, use_status: '在库' }).eq('equipment_code', d.code);
+                        await supabase.from('borrow_records').update({ is_returned: true }).eq('equipment_code', d.code).eq('is_returned', false);
+                    }
+                }
+                alert('操作成功'); location.reload();
+            } catch (e) { alert('错误：' + e.message); }
+        }
+
+        // ========== 仪器台账 ==========
+        async function loadInstruments() {
+            const search = document.getElementById('searchInstr').value.trim();
+            let query = supabase.from('instruments').select('*').order('equipment_code');
+            if (search) query = query.or(`equipment_code.ilike.%${search}%,equipment_name.ilike.%${search}%`);
+            const { data } = await query;
+            const tbody = document.querySelector('#instrTable tbody');
+            tbody.innerHTML = (data || []).map(i => `
+                <tr>
+                    <td>${i.equipment_code}</td><td>${i.equipment_name}</td><td>${i.model||''}</td>
+                    <td>${i.manufacturer||''}</td><td>${i.validity_date||''}</td><td>${i.certificate_number||''}</td>
+                    <td>${i.equipment_status}</td><td>${i.use_status}</td>
+                    <td>${i.certificate_pdf_url ? `<a href="${i.certificate_pdf_url}" target="_blank">📄 查看</a>` : '-'}</td>
+                    <td>
+                        <button onclick="editInstr(${i.id})">编辑</button>
+                        <button class="danger" onclick="deleteInstr(${i.id})">删除</button>
+                    </td>
+                </tr>`).join('');
+        }
+
+        function getInstrFormHTML(data = {}) {
+            const f = (key, def = '') => data[key] || def;
+            return `
+                <div class="flex"><label>内部编号*</label><input id="f_code" value="${f('equipment_code')}" required></div>
+                <div class="flex"><label>名称*</label><input id="f_name" value="${f('equipment_name')}"></div>
+                <div class="flex"><label>设备类别</label><input id="f_category" value="${f('equipment_category')}"></div>
+                <div class="flex"><label>设备类型</label><input id="f_type" value="${f('equipment_type')}"></div>
+                <div class="flex"><label>型号</label><input id="f_model" value="${f('model')}"></div>
+                <div class="flex"><label>规格</label><input id="f_spec" value="${f('specification')}"></div>
+                <div class="flex"><label>生产厂家</label><input id="f_manu" value="${f('manufacturer')}"></div>
+                <div class="flex"><label>设备产权</label><input id="f_owner" value="${f('ownership')}"></div>
+                <div class="flex"><label>出厂编号</label><input id="f_serial" value="${f('serial_number')}"></div>
+                <div class="flex"><label>购置日期</label><input type="date" id="f_purchase" value="${f('purchase_date')}"></div>
+                <div class="flex"><label>检定周期(年)</label><input type="number" id="f_cycle" value="${f('calibration_cycle',1)}"></div>
+                <div class="flex"><label>检定日期</label><input type="date" id="f_verification" value="${f('verification_date')}" onchange="autoCalcExpiry()"></div>
+                <div class="flex"><label>检定有效期</label><input type="date" id="f_validity" value="${f('validity_date')}"></div>
+                <div class="flex"><label>溯源方式</label><input id="f_trace" value="${f('traceability_method')}"></div>
+                <div class="flex"><label>证书编号</label><input id="f_certno" value="${f('certificate_number')}"></div>
+                <div class="flex"><label>设备状态</label><select id="f_status">
+                    <option value="完好" ${f('equipment_status')==='完好'?'selected':''}>完好</option>
+                    <option value="损坏" ${f('equipment_status')==='损坏'?'selected':''}>损坏</option>
+                    <option value="故障" ${f('equipment_status')==='故障'?'selected':''}>故障</option>
+                    <option value="停用" ${f('equipment_status')==='停用'?'selected':''}>停用</option>
+                </select></div>
+                <div class="flex"><label>存放位置</label><input id="f_location" value="${f('location')}"></div>
+                <div class="flex"><label>测量范围</label><input id="f_range" value="${f('measurement_range')}"></div>
+                <div class="flex"><label>准确度</label><input id="f_accuracy" value="${f('accuracy_class')}"></div>
+                <div class="flex"><label>保管人</label><input id="f_custodian" value="${f('custodian')}"></div>
+                <div class="flex"><label>价格</label><input type="number" id="f_price" step="0.01" value="${f('price')}"></div>
+                <div class="flex"><label>折旧年限</label><input type="number" id="f_depreciation" value="${f('depreciation_year')}"></div>
+                <div class="flex"><label>技术参数</label><textarea id="f_tech">${f('technical_parameters')}</textarea></div>
+                <div class="flex"><label>性能要求</label><textarea id="f_perf">${f('performance_requirements')}</textarea></div>
+                <div class="flex"><label>使用范围</label><textarea id="f_scope">${f('usage_scope')}</textarea></div>
+                <div class="flex"><label>证书PDF</label><input type="file" id="f_pdf" accept="application/pdf">
+                    ${f('certificate_pdf_url') ? `<a href="${f('certificate_pdf_url')}" target="_blank" style="margin-left:10px;">📄 查看当前证书</a>` : ''}
+                </div>
+                <div class="flex"><label>备注</label><textarea id="f_remarks">${f('remarks')}</textarea></div>
+            `;
+        }
+
+        function autoCalcExpiry() {
+            const verificationDate = document.getElementById('f_verification').value;
+            const cycle = parseInt(document.getElementById('f_cycle').value) || 1;
+            if (verificationDate && cycle > 0) {
+                const d = new Date(verificationDate);
+                d.setFullYear(d.getFullYear() + cycle);
+                d.setDate(d.getDate() - 1);
+                document.getElementById('f_validity').value = d.toISOString().split('T')[0];
+            }
+        }
+
+        window.showAddForm = function() {
+            document.getElementById('instrForm').classList.remove('hidden');
+            document.getElementById('instrForm').innerHTML = `
+                <h3>新增仪器</h3>
+                ${getInstrFormHTML()}
+                <button id="saveInstr">保存</button>
+                <button onclick="document.getElementById('instrForm').classList.add('hidden')">取消</button>
+            `;
+            document.getElementById('saveInstr').addEventListener('click', () => saveInstr());
+        };
+
+        window.editInstr = async function(id) {
+            const { data } = await supabase.from('instruments').select('*').eq('id', id).single();
+            document.getElementById('instrForm').classList.remove('hidden');
+            document.getElementById('instrForm').innerHTML = `
+                <h3>编辑仪器</h3>
+                ${getInstrFormHTML(data)}
+                <button id="saveInstr">保存</button>
+                <button onclick="document.getElementById('instrForm').classList.add('hidden')">取消</button>
+            `;
+            document.getElementById('saveInstr').addEventListener('click', () => saveInstr(id));
+        };
+
+        async function saveInstr(id = null) {
+            const get = (sel) => document.getElementById(sel).value.trim();
+            const data = {
+                equipment_code: get('f_code'), equipment_name: get('f_name'),
+                equipment_category: get('f_category'), equipment_type: get('f_type'),
+                model: get('f_model'), specification: get('f_spec'),
+                manufacturer: get('f_manu'), ownership: get('f_owner'),
+                serial_number: get('f_serial'), purchase_date: get('f_purchase') || null,
+                calibration_cycle: parseInt(get('f_cycle')) || 1,
+                verification_date: get('f_verification') || null,
+                validity_date: get('f_validity') || null,
+                traceability_method: get('f_trace'), certificate_number: get('f_certno'),
+                equipment_status: document.getElementById('f_status').value,
+                location: get('f_location'), measurement_range: get('f_range'),
+                accuracy_class: get('f_accuracy'), custodian: get('f_custodian'),
+                price: parseFloat(get('f_price')) || null,
+                depreciation_year: parseInt(get('f_depreciation')) || null,
+                technical_parameters: get('f_tech'), performance_requirements: get('f_perf'),
+                usage_scope: get('f_scope'), remarks: get('f_remarks')
+            };
+            const pdfFile = document.getElementById('f_pdf')?.files[0];
+            if (pdfFile) {
+                const fileName = `cert_${Date.now()}.pdf`;
+                const { error: uploadError } = await supabase.storage.from('certificates').upload(fileName, pdfFile);
+                if (uploadError) return alert('PDF上传失败：' + uploadError.message);
+                const { data: publicURL } = supabase.storage.from('certificates').getPublicUrl(fileName);
+                data.certificate_pdf_url = publicURL.publicUrl;
+            }
+            let result;
+            if (id) result = await supabase.from('instruments').update(data).eq('id', id);
+            else result = await supabase.from('instruments').insert(data);
+            if (result.error) return alert('保存失败：' + result.error.message);
+            alert('保存成功'); document.getElementById('instrForm').classList.add('hidden'); loadInstruments();
+        }
+
+        window.deleteInstr = async function(id) {
+            if (confirm('确定删除？')) { await supabase.from('instruments').delete().eq('id', id); loadInstruments(); }
+        };
+
+        function downloadTemplate() {
+            const template = [{
+                '内部编号': 'B-001', '设备名称': '仪器名称', '设备类别': '类别', '设备类型': '类型',
+                '型号': '型号', '规格': '规格', '生产厂家': '生产厂家', '设备产权': '自有', '出厂编号': '出厂编号',
+                '购置日期': '2026-01-01', '检定周期(年)': 1, '检定日期': '2026-01-01', '检定有效期': '2027-01-01',
+                '溯源方式': '校准', '检定证书编号': '证书编号', '设备状态': '完好', '存放位置': '实验室',
+                '测量范围': '0-100', '准确度': '1级', '保管人': '管理员', '价格': 0, '折旧年限': 5,
+                '技术参数': '', '性能要求': '', '使用范围': '', '备注': ''
+            }];
+            const ws = XLSX.utils.json_to_sheet(template);
+            const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '模板');
+            XLSX.writeFile(wb, '仪器导入模板.xlsx');
+        }
+
+        function importExcel() {
+            const input = document.createElement('input'); input.type = 'file'; input.accept = '.xlsx,.xls,.csv';
+            input.onchange = async (e) => {
+                const file = e.target.files[0];
+                const reader = new FileReader();
+                reader.onload = async (e) => {
+                    const data = new Uint8Array(e.target.result);
+                    const wb = XLSX.read(data, { type: 'array' });
+                    const sheet = wb.Sheets[wb.SheetNames[0]];
+                    const rows = XLSX.utils.sheet_to_json(sheet);
+                    if (!rows.length) return alert('未发现数据行');
+                    const inserts = rows.map(r => ({
+                        equipment_code: r['内部编号'] || r['equipment_code'] || '',
+                        equipment_name: r['设备名称'] || r['equipment_name'] || '',
+                        equipment_category: r['设备类别'] || r['equipment_category'] || '',
+                        equipment_type: r['设备类型'] || r['equipment_type'] || '',
+                        model: r['型号'] || r['model'] || '',
+                        specification: r['规格'] || r['specification'] || '',
+                        manufacturer: r['生产厂家'] || r['manufacturer'] || '',
+                        ownership: r['设备产权'] || r['ownership'] || '',
+                        serial_number: r['出厂编号'] || r['serial_number'] || '',
+                        purchase_date: r['购置日期'] || r['purchase_date'] || null,
+                        calibration_cycle: parseInt(r['检定周期(年)'] || r['calibration_cycle'] || 1),
+                        verification_date: r['检定日期'] || r['verification_date'] || null,
+                        validity_date: r['检定有效期'] || r['validity_date'] || null,
+                        traceability_method: r['溯源方式'] || r['traceability_method'] || '',
+                        certificate_number: r['检定证书编号'] || r['certificate_number'] || '',
+                        equipment_status: r['设备状态'] || r['equipment_status'] || '完好',
+                        location: r['存放位置'] || r['location'] || '',
+                        measurement_range: r['测量范围'] || r['measurement_range'] || '',
+                        accuracy_class: r['准确度'] || r['accuracy_class'] || '',
+                        custodian: r['保管人'] || r['custodian'] || '',
+                        price: parseFloat(r['价格'] || r['price'] || 0) || null,
+                        depreciation_year: parseInt(r['折旧年限'] || r['depreciation_year'] || null) || null,
+                        technical_parameters: r['技术参数'] || r['technical_parameters'] || '',
+                        performance_requirements: r['性能要求'] || r['performance_requirements'] || '',
+                        usage_scope: r['使用范围'] || r['usage_scope'] || '',
+                        remarks: r['备注'] || r['remarks'] || ''
+                    }));
+                    const { error } = await supabase.from('instruments').insert(inserts);
+                    if (error) alert('导入失败：' + error.message);
+                    else { alert(`成功导入 ${inserts.length} 条`); loadInstruments(); }
+                };
+                reader.readAsArrayBuffer(file);
+            };
+            input.click();
+        }
+
+        function exportInstruments() {
+            supabase.from('instruments').select('*').order('equipment_code').then(({ data }) => {
+                if (!data || data.length === 0) return alert('没有数据可导出');
+                const rows = data.map(i => ({
+                    '内部编号': i.equipment_code, '设备名称': i.equipment_name, '设备类别': i.equipment_category,
+                    '设备类型': i.equipment_type, '型号': i.model, '规格': i.specification,
+                    '生产厂家': i.manufacturer, '设备产权': i.ownership, '出厂编号': i.serial_number,
+                    '购置日期': i.purchase_date, '检定周期(年)': i.calibration_cycle, '检定日期': i.verification_date,
+                    '检定有效期': i.validity_date, '溯源方式': i.traceability_method, '检定证书编号': i.certificate_number,
+                    '设备状态': i.equipment_status, '存放位置': i.location, '测量范围': i.measurement_range,
+                    '准确度': i.accuracy_class, '保管人': i.custodian, '价格': i.price, '折旧年限': i.depreciation_year,
+                    '使用状态': i.use_status, '当前借用人': i.current_borrower, '最近借出附件': i.latest_attachments,
+                    '技术参数': i.technical_parameters, '性能要求': i.performance_requirements, '使用范围': i.usage_scope,
+                    '备注': i.remarks
+                }));
+                const ws = XLSX.utils.json_to_sheet(rows);
+                const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '仪器台账');
+                XLSX.writeFile(wb, '仪器台账.xlsx');
+            });
+        }
+
+        // ========== 使用记录 ==========
+        async function loadRecords() {
+            const taskNumber = document.getElementById('searchTask').value.trim();
+            let query = supabase.from('borrow_records').select('*');
+            if (taskNumber) query = query.eq('task_number', taskNumber);
+            const { data: borrows } = await query.order('borrow_time');
+            const { data: returns } = await supabase.from('return_records').select('*');
+            const container = document.getElementById('recordsResult');
+            if (!borrows || borrows.length === 0) { container.innerHTML = '<p>暂无记录</p>'; return; }
+            const grouped = {};
+            borrows.forEach(b => {
+                const task = b.task_number || '无任务号';
+                if (!grouped[task]) grouped[task] = [];
+                const ret = returns.find(r => r.equipment_code === b.equipment_code && r.return_time > b.borrow_time);
+                grouped[task].push({...b, return_time: ret?.return_time, returner: ret?.returner, condition_in: ret?.condition_in});
+            });
+            let html = '';
+            for (const [task, items] of Object.entries(grouped)) {
+                html += `<h3>📌 任务编号：${task}</h3><table><thead><tr><th>内部编号</th><th>名称</th><th>型号</th><th>借用人</th><th>借出时间</th><th>归还人</th><th>归还时间</th><th>附件</th><th>状态</th></tr></thead><tbody>`;
+                items.forEach(i => {
+                    html += `<tr><td>${i.equipment_code}</td><td>${i.device_name||''}</td><td>${i.device_model||''}</td><td>${i.borrower}</td><td>${new Date(i.borrow_time).toLocaleString()}</td><td>${i.returner||''}</td><td>${i.return_time ? new Date(i.return_time).toLocaleString() : ''}</td><td>${i.attachments||''}</td><td>${i.is_returned ? '已归还' : '借出中'}</td></tr>`;
+                });
+                html += `</tbody></table>`;
+            }
+            container.innerHTML = html;
+            window._recordsData = { borrows, returns };
+        }
+
+        function exportRecords() {
+            const { borrows, returns } = window._recordsData || { borrows: [], returns: [] };
+            const data = borrows.map(b => {
+                const ret = returns.find(r => r.equipment_code === b.equipment_code && r.return_time > b.borrow_time);
+                return {
+                    '任务编号': b.task_number, '内部编号': b.equipment_code, '设备名称': b.device_name,
+                    '设备型号': b.device_model, '借用人': b.borrower, '借出时间': b.borrow_time,
+                    '归还人': ret?.returner, '归还时间': ret?.return_time, '附件': b.attachments,
+                    '状态': b.is_returned ? '已归还' : '借出中'
+                };
+            });
+            const ws = XLSX.utils.json_to_sheet(data);
+            const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '使用记录');
+            XLSX.writeFile(wb, '设备使用记录.xlsx');
+        }
+
+        // ========== 仪表盘 ==========
+        async function loadDashboard() {
+            const { data: instrs } = await supabase.from('instruments').select('*');
+            const { data: borrows } = await supabase.from('borrow_records').select('equipment_code, borrow_time, borrower').eq('is_returned', false);
+            const now = new Date();
+            document.getElementById('statInStore').textContent = instrs.filter(i => i.use_status === '在库').length;
+            document.getElementById('statBorrowed').textContent = instrs.filter(i => i.use_status === '借出').length;
+            document.getElementById('statOverdue').textContent = instrs.filter(i => i.validity_date && new Date(i.validity_date) < now).length;
+            const over10 = instrs.filter(i => i.use_status === '借出' && borrows.some(b => b.equipment_code === i.equipment_code && (now - new Date(b.borrow_time))/86400000 > 10)).length;
+            document.getElementById('statOver10').textContent = over10;
+
+            const models = {}; instrs.filter(i => i.use_status === '在库').forEach(i => { models[i.model||'未知'] = (models[i.model||'未知']||0)+1; });
+            document.querySelector('#modelStats tbody').innerHTML = Object.entries(models).map(([m,c]) => `<tr><td>${m}</td><td>${c}</td></tr>`).join('');
+            const borrowed = instrs.filter(i => i.use_status === '借出');
+            document.querySelector('#borrowedList tbody').innerHTML = borrowed.map(i => {
+                const b = borrows.find(b => b.equipment_code === i.equipment_code);
+                return `<tr><td>${i.equipment_code}</td><td>${i.equipment_name}</td><td>${i.model||''}</td><td>${b?.borrower||''}</td><td>${b ? new Date(b.borrow_time).toLocaleDateString() : ''}</td><td>${i.validity_date||''}</td></tr>`;
+            }).join('');
+            const overdue = instrs.filter(i => i.validity_date && new Date(i.validity_date) < now);
+            document.querySelector('#overdueList tbody').innerHTML = overdue.map(i => `<tr><td>${i.equipment_code}</td><td>${i.equipment_name}</td><td>${i.model||''}</td><td>${i.validity_date}</td><td>${i.use_status}</td></tr>`).join('');
+            const soon = instrs.filter(i => i.validity_date && (new Date(i.validity_date)-now)/86400000 <= 20 && (new Date(i.validity_date)-now)/86400000 >= 0);
+            document.querySelector('#expirySoon tbody').innerHTML = soon.map(i => `<tr><td>${i.equipment_code}</td><td>${i.equipment_name}</td><td>${i.validity_date}</td><td>${Math.floor((new Date(i.validity_date)-now)/86400000)}</td></tr>`).join('');
+            const over10List = instrs.filter(i => i.use_status === '借出' && borrows.some(b => b.equipment_code === i.equipment_code && (now - new Date(b.borrow_time))/86400000 > 10));
+            document.querySelector('#over10List tbody').innerHTML = over10List.length === 0 ? '<tr><td colspan="6" style="text-align:center;color:#888;">暂无超期未还设备</td></tr>' :
+                over10List.map(i => {
+                    const b = borrows.find(b => b.equipment_code === i.equipment_code);
+                    const days = Math.floor((now - new Date(b.borrow_time))/86400000);
+                    return `<tr><td>${i.equipment_code}</td><td>${i.equipment_name||''}</td><td>${i.model||''}</td><td>${b?.borrower||''}</td><td>${new Date(b.borrow_time).toLocaleDateString()}</td><td>${days}天</td></tr>`;
+                }).join('');
+        }
+
+        function exportDashboardTable(tableId, name) {
+            const table = document.getElementById(tableId);
+            const sheet = XLSX.utils.table_to_sheet(table);
+            const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, sheet, name);
+            XLSX.writeFile(wb, `${name}.xlsx`);
+        }
+
+        // ========== 维修管理 ==========
+        async function loadFaultyDevices() {
+            const { data } = await supabase.from('instruments').select('*').in('equipment_status', ['损坏', '故障']);
+            const tbody = document.querySelector('#faultyTable tbody');
+            tbody.innerHTML = (data || []).map(i => `
+                <tr>
+                    <td><input type="checkbox" value="${i.equipment_code}"></td>
+                    <td>${i.equipment_code}</td><td>${i.equipment_name}</td><td>${i.model||''}</td>
+                    <td>${i.equipment_status}</td>
+                    <td><button onclick="repairDevice('${i.equipment_code}')">🔧 维修</button></td>
+                </tr>`).join('');
+            const { data: repairs } = await supabase.from('repairs').select('*').order('send_date', { ascending: false });
+            document.querySelector('#repairHistoryTable tbody').innerHTML = (repairs || []).map(r => `
+                <tr>
+                    <td>${r.equipment_code}</td><td>${r.fault_description||''}</td><td>${r.repair_method||''}</td>
+                    <td>${r.send_date||''}</td><td>${r.status||''}</td>
+                    <td><button onclick="editRepair(${r.id})">编辑</button></td>
+                </tr>`).join('');
+        }
+
+        window.repairDevice = function(code) { openRepairForm([code]); };
+        window.editRepair = async function(id) {
+            const { data } = await supabase.from('repairs').select('*').eq('id', id).single();
+            if (data) openRepairForm([data.equipment_code], data);
+        };
+        function batchRepair() {
+            const checked = [...document.querySelectorAll('#faultyTable tbody input[type=checkbox]:checked')].map(cb => cb.value);
+            if (!checked.length) return alert('请至少选择一台问题设备');
+            openRepairForm(checked);
+        }
+
+        function openRepairForm(codes, existingData = {}) {
+            const f = (key) => existingData[key] || '';
+            document.getElementById('repairForm').classList.remove('hidden');
+            document.getElementById('repairForm').innerHTML = `
+                <h3>${existingData.id ? '编辑' : '新增'}维修单</h3>
+                <p>维修设备：${codes.join(', ')}</p>
+                <div class="flex"><label>故障描述</label><textarea id="r_desc">${f('fault_description')}</textarea></div>
+                <div class="flex"><label>维修方式</label><input id="r_method" value="${f('repair_method')}"></div>
+                <div class="flex"><label>送修日期</label><input type="date" id="r_send" value="${f('send_date')}"></div>
+                <div class="flex"><label>预计完成</label><input type="date" id="r_expect" value="${f('expect_finish_date')}"></div>
+                <div class="flex"><label>实际返回</label><input type="date" id="r_actual" value="${f('actual_return_date')}"></div>
+                <div class="flex"><label>费用</label><input type="number" id="r_cost" step="0.01" value="${f('cost')}"></div>
+                <div class="flex"><label>维修单位</label><input id="r_unit" value="${f('repair_unit')}"></div>
+                <div class="flex"><label>状态</label><select id="r_status">
+                    <option value="送修中" ${f('status')==='送修中'?'selected':''}>送修中</option>
+                    <option value="已修好" ${f('status')==='已修好'?'selected':''}>已修好</option>
+                </select></div>
+                <div class="flex"><label>备注</label><textarea id="r_remarks">${f('remarks')}</textarea></div>
+                <button id="saveRepairBtn">保存</button>
+                <button onclick="document.getElementById('repairForm').classList.add('hidden')">取消</button>
+            `;
+            document.getElementById('saveRepairBtn').addEventListener('click', async () => {
+                const get = (id) => document.getElementById(id).value.trim();
+                const obj = {
+                    equipment_code: codes[0], fault_description: get('r_desc'), repair_method: get('r_method'),
+                    send_date: get('r_send') || null, expect_finish_date: get('r_expect') || null,
+                    actual_return_date: get('r_actual') || null, cost: parseFloat(get('r_cost')) || null,
+                    repair_unit: get('r_unit'), status: document.getElementById('r_status').value, remarks: get('r_remarks')
+                };
+                let result;
+                if (existingData.id) result = await supabase.from('repairs').update(obj).eq('id', existingData.id);
+                else result = await supabase.from('repairs').insert(codes.map(code => ({...obj, equipment_code: code})));
+                if (result.error) return alert('保存失败：' + result.error.message);
+                for (const code of codes) {
+                    await supabase.from('instruments').update({ equipment_status: '完好' }).eq('equipment_code', code);
+                }
+                alert('维修记录已保存，设备状态已恢复为完好');
+                document.getElementById('repairForm').classList.add('hidden');
+                loadFaultyDevices();
+            });
+        }
+
+        function exportRepairList() {
+            const table = document.getElementById('faultyTable');
+            const ws = XLSX.utils.table_to_sheet(table);
+            const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '问题设备');
+            XLSX.writeFile(wb, '问题设备清单.xlsx');
+        }
+        function exportRepairHistory() {
+            const table = document.getElementById('repairHistoryTable');
+            const ws = XLSX.utils.table_to_sheet(table);
+            const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '维修记录');
+            XLSX.writeFile(wb, '维修记录.xlsx');
+        }
+
+        // ========== 人员管理（含角色、密码） ==========
+        async function loadPersons() {
+            const { data } = await supabase.from('persons').select('*');
+            document.querySelector('#personTable tbody').innerHTML = (data || []).map(p => `
+                <tr>
+                    <td>${p.name}</td><td>${p.type}</td><td>${p.role||'普通用户'}</td>
+                    <td>${p.company||''}</td><td>${p.phone||''}</td><td>${p.status}</td>
+                    <td><button onclick="editPerson(${p.id})">编辑</button></td>
+                </tr>`).join('');
+        }
+
+        window.showPersonForm = function(data = {}) {
+            const f = (key) => data[key] || '';
+            const form = document.getElementById('personForm');
+            form.classList.remove('hidden');
+            form.innerHTML = `
+                <h3>${data.id ? '编辑' : '新增'}人员</h3>
+                <div class="flex"><label>姓名</label><input id="p_name" value="${f('name')}"></div>
+                <div class="flex"><label>类型</label><select id="p_type">
+                    <option value="内部员工" ${f('type')==='内部员工'?'selected':''}>内部员工</option>
+                    <option value="外部人员" ${f('type')==='外部人员'?'selected':''}>外部人员</option>
+                </select></div>
+                <div class="flex"><label>角色</label><select id="p_role">
+                    <option value="普通用户" ${f('role')==='普通用户'?'selected':''}>普通用户</option>
+                    <option value="设备管理员" ${f('role')==='设备管理员'?'selected':''}>设备管理员</option>
+                </select></div>
+                <div class="flex"><label>登录密码</label><input type="text" id="p_password" placeholder="留空则无密码"></div>
+                <div class="flex"><label>公司</label><input id="p_company" value="${f('company')}"></div>
+                <div class="flex"><label>电话</label><input id="p_phone" value="${f('phone')}"></div>
+                <div class="flex"><label>状态</label><select id="p_status">
+                    <option value="在职" ${f('status')==='在职'?'selected':''}>在职</option>
+                    <option value="离职" ${f('status')==='离职'?'selected':''}>离职</option>
+                </select></div>
+                <button id="savePersonBtn">保存</button>
+                <button onclick="form.classList.add('hidden')">取消</button>
+            `;
+            document.getElementById('savePersonBtn').addEventListener('click', async () => {
+                const get = (id) => document.getElementById(id).value.trim();
+                const obj = {
+                    name: get('p_name'), type: document.getElementById('p_type').value,
+                    role: document.getElementById('p_role').value,
+                    password: get('p_password') || null,
+                    company: get('p_company'), phone: get('p_phone'),
+                    status: document.getElementById('p_status').value
+                };
+                if (!obj.name) return alert('请输入姓名');
+                let result;
+                if (data.id) result = await supabase.from('persons').update(obj).eq('id', data.id);
+                else result = await supabase.from('persons').insert(obj);
+                if (result.error) return alert('保存失败：' + result.error.message);
+                alert('保存成功'); form.classList.add('hidden'); loadPersons(); loadPersonList(); loadLoginPersonList();
+            });
+        };
+
+        window.editPerson = async function(id) {
+            const { data } = await supabase.from('persons').select('*').eq('id', id).single();
+            if (data) showPersonForm(data);
+        };
+
+        // ========== 二维码生成 ==========
+        function showQRCodeForm() {
+            const code = prompt('请输入内部编号');
+            if (!code) return;
+            const existing = document.getElementById('qrcode-container');
+            if (existing) existing.remove();
+            const container = document.createElement('div');
+            container.id = 'qrcode-container';
+            container.style.cssText = 'position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); background:white; padding:20px; box-shadow:0 2px 10px rgba(0,0,0,0.3); z-index:999;';
+            container.innerHTML = '<h4>二维码</h4><div id="qrcode-result"></div><button onclick="this.parentElement.remove()">关闭</button>';
+            document.body.appendChild(container);
+            new QRCode(document.getElementById('qrcode-result'), { text: code, width: 200, height: 200 });
+        }
+    </script>
+</body>
+</html>
